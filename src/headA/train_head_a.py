@@ -1,41 +1,34 @@
-"""Head A trainer, both stages, on one leave-one-player-out fold (5 train players + 1 test).
+"""Adapter-free Head A trainer: frozen pretrained Kong, then Kong LoRA.
 
-python src/headA/train_head_a.py --stage 1 --test_player 05 --tabcnn_checkpoint checkpoints/tabcnn/5/weights.pt
-python src/headA/train_head_a.py --stage 2 --test_player 05
+Example (run from repository root):
 
-Model: Kong (TunableKongEncoder) + the fusion adapter -> `features` -> TabCNN's
-dense head -> 21 classes per string per frame (src/headA/head_a.py).
+    python src/headA/train_head_a.py --stage 1 --test_player 05 \
+        --tabcnn_checkpoint checkpoints/tabcnn/5/weights.pt \
+        --tag noadapter_stage1 --epochs 3 --batch_size 2 --skip_eval
 
-There is no validation player (team convention, same as TabCNN): each stage trains
-for a fixed number of epochs and keeps the last one; the sounding threshold is
-fixed in advance (0.5), never picked on the test player.
+    python src/headA/train_head_a.py --stage 2 --test_player 05 \
+        --stage1_dir runs/head_a/noadapter_stage1_test05 \
+        --tag noadapter_stage2
 
-Stage 1: Kong frozen (run live on random 10 s crops); the adapter, a fresh input
-projection, and both pretrained TabCNN classifier layers train. The checkpoint
-must exclude the same test player. Defaults: AdamW lr 1e-3, weight decay 1e-4,
-30 epochs.
+Model: Kong (use_adapter=False) -> LayerNorm + trainable projection ->
+TabCNN-initialized dense classifier (Linear -> LeakyReLU -> Dropout -> Linear).
 
-Stage 2: starts from the fold's stage 1 adapter + head
-(<out_dir>/stage1_test{T}/final.pt) and a fresh rank-8 LoRA on every Kong
-Linear / GRU weight (src/kong_wrapper/lora.py). Kong runs with dropout on and
-BatchNorm frozen; the adapter and head train fully. Defaults: lr 1e-4, no weight
-decay, 20 epochs.
+Stage 1: Kong frozen; projection + classifier train (default lr 3e-4).
+Stage 2: initialize from adapter-free Stage 1; LoRA on Kong plus head train
+         (default lr 1e-4).
 
-Loss (both stages): the tab loss (6 x cross-entropy over the 21 classes, padded
-frames ignored). No Kong loss: Head A reads `features`, not Kong's piano outputs.
+Matches the project's leave-one-player-out protocol (five players train,
+one held out for test); no separate validation player. Test evaluation uses
+fixed, predeclared thresholds; use --skip_eval for debugging/pilot runs so
+test-fold metrics are not used to tune hyperparameters.
 
-After training, the final model's class probabilities for the test player are
-cached in the run folder (float16), frame-level metrics are computed on them
-(sounding threshold 0.5, plus argmax; comparable with TabCNN), and eval_head_a.run
-scores them at note level. The cache is deleted unless --keep_cache.
+Every epoch logs training loss, predicted and ground-truth sounding percentages,
+and saves last.pt. Final stage checkpoint and metrics are in final.pt and
+metrics.json. By default, after training, class probabilities for the test
+player are cached and evaluated by the unchanged eval_head_a.py.
 
-For EC2 / long runs: everything is logged to <run_dir>/train.log; <run_dir>/last.pt
-is saved every epoch, and --resume continues from it (a finished run, one with
-eval.json, is skipped).
-
-Writes <out_dir>/<tag>_test{T}/ (tag defaults to stage1 / stage2): final.pt
-(adapter + head [+ LoRA A/B] + config), last.pt, metrics.json, eval.json,
-test_notes.npz, train.log.
+Old adapter-based checkpoints are intentionally incompatible; do not use
+--resume with a checkpoint from the earlier architecture.
 """
 
 from __future__ import annotations
@@ -58,6 +51,7 @@ HERE = Path(__file__).resolve().parent
 for _sub in (HERE, HERE.parent / "data", HERE.parent / "kong_wrapper", HERE.parent / "metrics"):
     if str(_sub) not in sys.path:
         sys.path.insert(0, str(_sub))
+
 import eval_head_a as ev  # noqa: E402
 from head_a import KongHeadA, TabCNNHead, load_tabcnn_head, predict_tab_grid, tab_loss  # noqa: E402
 from loader import GuitarSetDataset, collate, load_split  # noqa: E402
@@ -66,12 +60,13 @@ from tab_metrics import frame_metrics  # noqa: E402
 
 REPO = HERE.parents[1]
 DEFAULT_KONG_REPO = HERE.parent / "kong_wrapper" / "third_party" / "piano_transcription"
-STAGE_DEFAULTS = {1: {"lr": 1e-3, "weight_decay": 1e-4, "epochs": 30},
-                  2: {"lr": 1e-4, "weight_decay": 0.0, "epochs": 20}}
-FRAME_SOUNDS = (ev.FIXED[0], ev.ARGMAX[0])  # frame-level metrics: fixed 0.5, plus argmax
+STAGE_DEFAULTS = {
+    1: {"lr": 3e-4, "weight_decay": 1e-4, "epochs": 30},
+    2: {"lr": 1e-4, "weight_decay": 0.0, "epochs": 20},
+}
+FRAME_SOUNDS = (ev.FIXED[0], ev.ARGMAX[0])
+ARCHITECTURE = "head_a_no_adapter_ln_leaky_v1"
 
-
-# ----- model -----
 
 def pick_device(name):
     if name != "auto":
@@ -84,36 +79,52 @@ def pick_device(name):
 
 
 def stage1_dir(args):
-    return Path(args.stage1_dir or Path(args.out_dir)
-                / f"stage1_test{args.test_player}")
+    return Path(args.stage1_dir or Path(args.out_dir) / f"stage1_test{args.test_player}")
 
 
 def build_model(args, device):
-    """Stage 1: frozen Kong + fresh adapter and head. Stage 2: LoRA'd Kong + stage 1's."""
-    torch.manual_seed(args.seed)                   # same adapter / head init every run
+    """Build adapter-free Stage 1 or initialize adapter-free Stage 2 from Stage 1."""
+    torch.manual_seed(args.seed)
     if args.stage == 1 and not args.tabcnn_checkpoint:
-        raise ValueError("Stage 1 requires --tabcnn_checkpoint pointing to the matching "
-                         "held-out player's TabCNN weights.pt")
-    encoder = TunableKongEncoder.from_checkpoint(args.checkpoint, repo_path=args.kong_repo,
-                                                 use_adapter=True)             # starts frozen
+        raise ValueError("Stage 1 requires --tabcnn_checkpoint for the same test-player fold")
+
+    encoder = TunableKongEncoder.from_checkpoint(
+        args.checkpoint,
+        repo_path=args.kong_repo,
+        use_adapter=False,
+    )
     model = KongHeadA(encoder)
+    assert model.encoder.fusion_adapter is None, "Expected an adapter-free encoder"
+
     if args.stage == 1:
-        model.head = load_tabcnn_head(args.tabcnn_checkpoint, encoder.feature_dim)
+        model.head = load_tabcnn_head(
+            args.tabcnn_checkpoint, encoder.feature_dim,
+            random_head=args.random_head,
+        )
         model.set_stage(1)
         return model.to(device)
-    stage1 = torch.load(stage1_dir(args) / "final.pt", map_location="cpu", weights_only=False)
-    model.head = TabCNNHead(encoder.feature_dim, stage1["head"]["dense.0.weight"].shape[1])
-    model.encoder.fusion_adapter.load_state_dict(stage1["adapter"])
-    model.head.load_state_dict(stage1["head"])
+
+    path = stage1_dir(args) / "final.pt"
+    stage1 = torch.load(path, map_location="cpu", weights_only=False)
+    if stage1.get("architecture") != ARCHITECTURE or stage1.get("use_adapter") is not False:
+        raise ValueError(
+            f"{path} is not a compatible adapter-free Head A checkpoint. "
+            "Train Stage 1 using these new files, then pass its directory with --stage1_dir."
+        )
+    classifier_dim = stage1["head"]["dense.0.weight"].shape[1]
+    model.head = TabCNNHead(encoder.feature_dim, classifier_dim)
+    model.head.load_state_dict(stage1["head"], strict=True)
     model.set_stage(2, rank=args.rank, alpha=args.alpha)
     return model.to(device)
 
 
 def trainable(model):
-    """Parameter groups the optimizer updates: adapter + head, plus LoRA A/B once attached."""
+    """Only Head A + LoRA parameters; no adapter or frozen Kong parameters."""
     lora = lora_parameters(model.encoder.note_model)
-    return ([{"params": lora}] if lora else []) + [
-        {"params": [*model.encoder.fusion_adapter.parameters(), *model.head.parameters()]}]
+    groups = [{"params": list(model.head.parameters())}]
+    if lora:
+        groups.insert(0, {"params": lora})
+    return groups
 
 
 def _cpu_state(module):
@@ -121,19 +132,19 @@ def _cpu_state(module):
 
 
 def snapshot(model):
-    return {"lora": lora_state_dict(model.encoder.note_model),
-            "adapter": _cpu_state(model.encoder.fusion_adapter),
-            "head": _cpu_state(model.head)}
+    return {
+        "lora": lora_state_dict(model.encoder.note_model),
+        "head": _cpu_state(model.head),
+    }
 
 
 def restore(model, state):
-    if state["lora"]:
+    if "adapter" in state:
+        raise ValueError("This is an old adapter-based checkpoint; do not resume it")
+    if state.get("lora"):
         load_lora_state_dict(model.encoder.note_model, state["lora"])
-    model.encoder.fusion_adapter.load_state_dict(state["adapter"])
-    model.head.load_state_dict(state["head"])
+    model.head.load_state_dict(state["head"], strict=True)
 
-
-# ----- training -----
 
 def loss_fn(logits, batch):
     loss = tab_loss(logits, batch["tab"], batch["n_valid_frames"])
@@ -147,7 +158,7 @@ def batch_to(batch, device):
 
 @torch.no_grad()
 def clip_windows(model, row, root, device):
-    """Run the model over one clip's 10 s windows -> (batch, logits [W, 1001, 6, 21])."""
+    """Model output for all of a clip's non-overlapping 10-second windows."""
     ds = GuitarSetDataset(pd.DataFrame([row._asdict()]), root, mode="windows")
     batch = collate([ds[k] for k in range(len(ds))])
     b = batch_to(batch, device)
@@ -161,8 +172,21 @@ class Logger:
     def __call__(self, *parts):
         line = " ".join(str(p) for p in parts)
         print(line, flush=True)
-        with open(self.path, "a") as f:
+        with self.path.open("a") as f:
             f.write(line + "\n")
+
+
+def sounding_stats(logits, batch):
+    """Return sounding counts on valid string-frames; no extra model forward."""
+    with torch.no_grad():
+        pred = logits.argmax(dim=-1)
+        valid = (torch.arange(pred.shape[1], device=pred.device)[None, :]
+                 < batch["n_valid_frames"][:, None])
+        valid = valid.unsqueeze(-1).expand_as(pred)
+        n = int(valid.sum().item())
+        predicted = int(((pred > 0) & valid).sum().item())
+        expected = int(((batch["tab"] > 0) & valid).sum().item())
+        return predicted, expected, n
 
 
 def run(args, log=None):
@@ -170,34 +194,57 @@ def run(args, log=None):
     run_dir = Path(args.out_dir) / f"{args.tag}_test{args.test_player}"
     run_dir.mkdir(parents=True, exist_ok=True)
     log = log or Logger(run_dir / "train.log")
+
     if args.resume and (run_dir / "eval.json").exists():
-        log(f"{run_dir} already finished (eval.json exists); skipping")
+        log(f"{run_dir} already evaluated; skipping")
         return json.loads((run_dir / "eval.json").read_text())
+    if not args.resume and (run_dir / "final.pt").exists():
+        raise FileExistsError(f"{run_dir}/final.pt exists. Choose a new --tag to preserve results")
+    if not args.resume and (run_dir / "last.pt").exists():
+        raise FileExistsError(f"{run_dir}/last.pt exists. Use --resume or a new --tag")
 
     np.random.seed(args.seed)
     model = build_model(args, device)
-    source = (f"fresh adapter + TabCNN classifier from {args.tabcnn_checkpoint}" if args.stage == 1
-              else f"stage 1 adapter + head from {stage1_dir(args)}")
-    log(f"stage {args.stage}; device {device}; run {run_dir}; {source}")
+    source = (f"TabCNN classifier from {args.tabcnn_checkpoint}" if args.stage == 1
+              else f"adapter-free Stage 1 head from {stage1_dir(args)}")
+    if args.stage == 1 and args.random_head:
+        source += " (classifier layers reset: random-head ablation)"
+    log(f"stage {args.stage}; device {device}; run {run_dir}; no adapter; {source}")
+
     torch.manual_seed(args.seed)
     splits = load_split(args.root, args.test_player)
-    train_ds = GuitarSetDataset(splits["train"], args.root, mode="random",
-                                crops_per_clip=args.crops_per_clip)
-    loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate,
-                        num_workers=args.num_workers, persistent_workers=args.num_workers > 0,
-                        pin_memory=device.type == "cuda", drop_last=True)
+    train_ds = GuitarSetDataset(
+        splits["train"], args.root, mode="random",
+        crops_per_clip=args.crops_per_clip,
+    )
+    loader = DataLoader(
+        train_ds,
+        batch_size=args.batch_size,
+        shuffle=True,
+        collate_fn=collate,
+        num_workers=args.num_workers,
+        persistent_workers=args.num_workers > 0,
+        pin_memory=device.type == "cuda",
+        drop_last=True,
+    )
+    if len(loader) == 0:
+        raise ValueError("DataLoader is empty; reduce --batch_size")
+
     opt = torch.optim.AdamW(trainable(model), lr=args.lr, weight_decay=args.weight_decay)
     n_lora = sum(p.numel() for p in lora_parameters(model.encoder.note_model))
+    n_head = sum(p.numel() for p in model.head.parameters() if p.requires_grad)
     log(f"train {len(splits['train'])} clips x {args.crops_per_clip} crops = "
-        f"{len(train_ds)} per epoch ({len(loader)} steps); LoRA {n_lora:,} + adapter "
-        f"{sum(p.numel() for p in model.encoder.fusion_adapter.parameters()):,} + head "
-        f"{sum(p.numel() for p in model.head.parameters()):,} trainable; lr {args.lr}, "
-        f"weight decay {args.weight_decay}, {args.epochs} epochs (last one kept)")
+        f"{len(train_ds)} per epoch ({len(loader)} steps); "
+        f"LoRA {n_lora:,} + head/projection {n_head:,} trainable; "
+        f"lr {args.lr}; weight decay {args.weight_decay}; "
+        f"grad clip {args.grad_clip}; {args.epochs} epochs")
 
     history, start = [], 1
     last_path = run_dir / "last.pt"
     if args.resume and last_path.exists():
         last = torch.load(last_path, map_location="cpu", weights_only=False)
+        if last.get("architecture") != ARCHITECTURE:
+            raise ValueError(f"{last_path} is not an adapter-free checkpoint")
         restore(model, last["state"])
         opt.load_state_dict(last["optimizer"])
         torch.set_rng_state(last["torch_rng"])
@@ -208,56 +255,89 @@ def run(args, log=None):
         t0 = time.time()
         model.train()
         sums, steps = defaultdict(float), 0
+        pred_sound_total = true_sound_total = valid_total = 0
         for batch in loader:
             b = batch_to(batch, device)
-            total, parts = loss_fn(model(b["waveform"]), b)
+            logits = model(b["waveform"])
+            total, parts = loss_fn(logits, b)
+
             opt.zero_grad(set_to_none=True)
             total.backward()
+            torch.nn.utils.clip_grad_norm_(
+                [p for p in model.parameters() if p.requires_grad], args.grad_clip
+            )
             opt.step()
-            for k, v in {**parts, "total": total}.items():
-                sums[k] += v.item()
+
+            predicted, expected, valid = sounding_stats(logits.detach(), b)
+            pred_sound_total += predicted
+            true_sound_total += expected
+            valid_total += valid
+
+            for key, value in {**parts, "total": total}.items():
+                sums[key] += value.item()
             steps += 1
-        train_parts = {k: v / max(steps, 1) for k, v in sums.items()}
-        history.append({"epoch": epoch, "train_loss": train_parts,
-                        "seconds": time.time() - t0})
-        log(f"epoch {epoch:3d}/{args.epochs} | train {train_parts.get('total', float('nan')):.4f}"
-            f" | {history[-1]['seconds']:.0f} s")
-        torch.save({"epoch": epoch, "state": snapshot(model), "optimizer": opt.state_dict(),
-                    "torch_rng": torch.get_rng_state(), "history": history}, last_path)
+
+        train_parts = {key: value / max(steps, 1) for key, value in sums.items()}
+        train_parts["pred_sounding_pct"] = 100 * pred_sound_total / max(valid_total, 1)
+        train_parts["true_sounding_pct"] = 100 * true_sound_total / max(valid_total, 1)
+        history.append({
+            "epoch": epoch,
+            "train_loss": train_parts,
+            "seconds": time.time() - t0,
+        })
+        log(f"epoch {epoch:3d}/{args.epochs} | "
+            f"train {train_parts['total']:.4f} | "
+            f"pred sounding {train_parts['pred_sounding_pct']:.2f}% | "
+            f"true sounding {train_parts['true_sounding_pct']:.2f}% | "
+            f"{history[-1]['seconds']:.0f} s")
+
+        torch.save({
+            "architecture": ARCHITECTURE,
+            "epoch": epoch,
+            "state": snapshot(model),
+            "optimizer": opt.state_dict(),
+            "torch_rng": torch.get_rng_state(),
+            "history": history,
+        }, last_path)
+
+    # Handles --resume when all epochs were already done but evaluation was skipped.
     return finish(args, model, run_dir, history, device, log)
 
 
-# ----- after training: cache, frame-level metrics, note-level eval -----
-
 @torch.no_grad()
 def build_probs_cache(model, rows, root, cache_dir, device, log=print):
-    """<cache_dir>/<track>.npz: probs float16 (W, 1001, 6, 21), tab int8 (W, 1001, 6), n_valid."""
+    """Save per-clip probability windows for unchanged eval_head_a.py."""
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     model.eval()
     t0 = time.time()
     for i, row in enumerate(rows.itertuples(index=False)):
         b, logits = clip_windows(model, row, root, device)
-        np.savez(cache_dir / f"{row.track_id}.npz",
-                 probs=logits.float().softmax(-1).half().cpu().numpy(),
-                 tab=b["tab"].cpu().numpy().astype(np.int8),
-                 n_valid=b["n_valid_frames"].cpu().numpy())
+        np.savez(
+            cache_dir / f"{row.track_id}.npz",
+            probs=logits.float().softmax(-1).half().cpu().numpy(),
+            tab=b["tab"].cpu().numpy().astype(np.int8),
+            n_valid=b["n_valid_frames"].cpu().numpy(),
+        )
         if (i + 1) % 20 == 0 or i + 1 == len(rows):
             log(f"  cached {i + 1}/{len(rows)} clips, {time.time() - t0:.0f} s")
 
 
 def frame_eval(cache_dir, track_ids, sounds):
-    """Frame-level pitch / tab P/R/F (tab_metrics.frame_metrics) for each sounding threshold."""
+    """Frame-level pitch and tab metrics for fixed/argmax decoding."""
     probs, tab, n_valid = [], [], []
-    for t in track_ids:
-        with np.load(Path(cache_dir) / f"{t}.npz") as z:
+    for track in track_ids:
+        with np.load(Path(cache_dir) / f"{track}.npz") as z:
             probs.append(z["probs"])
             tab.append(z["tab"])
             n_valid.append(z["n_valid"])
     probs = torch.from_numpy(np.concatenate(probs)).float()
-    tab, n_valid = torch.from_numpy(np.concatenate(tab)), torch.from_numpy(np.concatenate(n_valid))
-    return {sound_name(s): frame_metrics(predict_tab_grid(probs, s), tab, n_valid)
-            for s in sounds}
+    tab = torch.from_numpy(np.concatenate(tab))
+    n_valid = torch.from_numpy(np.concatenate(n_valid))
+    return {
+        sound_name(s): frame_metrics(predict_tab_grid(probs, s), tab, n_valid)
+        for s in sounds
+    }
 
 
 def sound_name(sound):
@@ -266,34 +346,53 @@ def sound_name(sound):
 
 def _summary(name, res, key):
     fm = res[key]
-    return (f"{name:>10}: frame @ {key}: pitch P/R/F {fm['pitch']['precision']:.3f}/"
-            f"{fm['pitch']['recall']:.3f}/{fm['pitch']['f1']:.3f}, tab P/R/F "
-            f"{fm['tab']['precision']:.3f}/{fm['tab']['recall']:.3f}/{fm['tab']['f1']:.3f}")
+    return (f"{name:>10}: frame @ {key}: pitch P/R/F "
+            f"{fm['pitch']['precision']:.3f}/{fm['pitch']['recall']:.3f}/{fm['pitch']['f1']:.3f}, "
+            f"tab P/R/F {fm['tab']['precision']:.3f}/{fm['tab']['recall']:.3f}/{fm['tab']['f1']:.3f}")
 
 
 def finish(args, model, run_dir, history, device, log):
-    """Cache the final model's probabilities for the test player, then score them."""
-    splits = load_split(args.root, args.test_player)
-    cache_dir = run_dir / "probs_cache"
-    if cache_dir.exists():
-        shutil.rmtree(cache_dir)              # always from this run's final state
-    log(f"Caching class probabilities for the test player into {cache_dir} ...")
-    build_probs_cache(model, splits["test"], args.root, cache_dir, device, log)
-    threshold = sound_name(ev.FIXED[0])
-    test = {"frame": frame_eval(cache_dir, splits["test"].track_id, FRAME_SOUNDS)}
-
+    """Save the current adapter-free model; optionally evaluate held-out player."""
     config = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()}
-    config["cache_dir"] = str(cache_dir)       # eval_head_a reads probabilities from here
+    cache_dir = run_dir / "probs_cache"
+    config["cache_dir"] = str(cache_dir)
     state = snapshot(model)
-    ckpt = {"adapter": state["adapter"], "head": state["head"], "threshold": threshold,
-            "epochs": args.epochs, "args": config, "stage": args.stage}
+    ckpt = {
+        "architecture": ARCHITECTURE,
+        "use_adapter": False,
+        "head": state["head"],
+        "threshold": sound_name(ev.FIXED[0]),
+        "epochs": args.epochs,
+        "args": config,
+        "stage": args.stage,
+    }
     if args.stage == 2:
         ckpt.update(lora=state["lora"], lora_config={"rank": args.rank, "alpha": args.alpha})
     torch.save(ckpt, run_dir / "final.pt")
-    (run_dir / "metrics.json").write_text(json.dumps(
-        {"stage": args.stage, "epochs": args.epochs, "threshold": threshold,
-         "history": history, "test": test, "args": config}, indent=2))
-    log(_summary("test", test["frame"], threshold))
+
+    metrics = {
+        "architecture": ARCHITECTURE,
+        "stage": args.stage,
+        "epochs": args.epochs,
+        "threshold": ckpt["threshold"],
+        "history": history,
+        "args": config,
+    }
+
+    if args.skip_eval:
+        (run_dir / "metrics.json").write_text(json.dumps(metrics, indent=2))
+        log("--skip_eval: saved final.pt and metrics.json; test player not evaluated")
+        return metrics
+
+    splits = load_split(args.root, args.test_player)
+    if cache_dir.exists():
+        shutil.rmtree(cache_dir)
+    log(f"Caching class probabilities for the test player into {cache_dir} ...")
+    build_probs_cache(model, splits["test"], args.root, cache_dir, device, log)
+    test = {"frame": frame_eval(cache_dir, splits["test"].track_id, FRAME_SOUNDS)}
+    metrics["test"] = test
+    (run_dir / "metrics.json").write_text(json.dumps(metrics, indent=2))
+    log(_summary("test", test["frame"], sound_name(ev.FIXED[0])))
     log(_summary("test", test["frame"], "argmax"))
 
     results = ev.run(run_dir, args.workers, log=log)
@@ -305,37 +404,36 @@ def finish(args, model, run_dir, history, device, log):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--stage", type=int, choices=(1, 2), required=True)
-    p.add_argument("--tabcnn_checkpoint", help="stage 1: TabCNN weights.pt for the same held-out player")
+    p.add_argument("--tabcnn_checkpoint", help="Stage 1: matching held-out player's TabCNN weights.pt")
+    p.add_argument("--random_head", action="store_true", help="Ablation: reset TabCNN classifier Linear weights")
     p.add_argument("--root", default=str(REPO / "features" / "v1"))
     p.add_argument("--test_player", default="05")
     p.add_argument("--tag", default=None, help="run folder prefix (default stage1 / stage2)")
     p.add_argument("--out_dir", default=str(REPO / "runs" / "head_a"))
     p.add_argument("--stage1_dir", default=None,
-                   help="stage 2: folder with stage 1's final.pt (default "
-                        "<out_dir>/stage1_test{T})")
-    p.add_argument("--checkpoint",
-                   default=str(REPO / "src" / "kong_wrapper" / "checkpoints" / "kong_note_pedal.pth"))
+                   help="Stage 2: adapter-free Stage 1 run directory (containing final.pt)")
+    p.add_argument("--checkpoint", default=str(REPO / "src" / "kong_wrapper" / "checkpoints" / "kong_note_pedal.pth"))
     p.add_argument("--kong_repo", default=str(DEFAULT_KONG_REPO))
-    p.add_argument("--rank", type=int, default=8, help="stage 2: LoRA rank")
-    p.add_argument("--alpha", type=float, default=16.0, help="stage 2: LoRA alpha")
-    p.add_argument("--lr", type=float, default=None, help="default: 1e-3 stage 1, 1e-4 stage 2")
-    p.add_argument("--weight_decay", type=float, default=None,
-                   help="default: 1e-4 stage 1, 0 stage 2")
-    p.add_argument("--epochs", type=int, default=None, help="default: 30 stage 1, 20 stage 2")
+    p.add_argument("--rank", type=int, default=8)
+    p.add_argument("--alpha", type=float, default=16.0)
+    p.add_argument("--lr", type=float, default=None)
+    p.add_argument("--weight_decay", type=float, default=None)
+    p.add_argument("--epochs", type=int, default=None)
     p.add_argument("--batch_size", type=int, default=8)
-    p.add_argument("--crops_per_clip", type=int, default=2, help="random 10 s crops per clip per epoch")
-    p.add_argument("--num_workers", type=int, default=4, help="DataLoader workers")
-    p.add_argument("--workers", type=int, default=None,
-                   help="note-scoring processes (default: CPU count - 1)")
+    p.add_argument("--crops_per_clip", type=int, default=2)
+    p.add_argument("--num_workers", type=int, default=4)
+    p.add_argument("--workers", type=int, default=None, help="note-scoring processes")
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--device", default="auto", help="auto, cuda, mps or cpu")
-    p.add_argument("--resume", action="store_true", help="continue from <run_dir>/last.pt")
-    p.add_argument("--keep_cache", action="store_true", help="keep <run_dir>/probs_cache")
+    p.add_argument("--device", default="auto", help="auto, cuda, mps, cpu")
+    p.add_argument("--grad_clip", type=float, default=1.0)
+    p.add_argument("--resume", action="store_true")
+    p.add_argument("--keep_cache", action="store_true")
+    p.add_argument("--skip_eval", action="store_true", help="Skip test evaluation for debug/pilot runs")
     args = p.parse_args(argv)
     args.test_player = args.test_player.zfill(2)
-    for k, v in STAGE_DEFAULTS[args.stage].items():
-        if getattr(args, k) is None:
-            setattr(args, k, v)
+    for key, value in STAGE_DEFAULTS[args.stage].items():
+        if getattr(args, key) is None:
+            setattr(args, key, value)
     args.tag = args.tag or f"stage{args.stage}"
     if args.workers is None:
         args.workers = max(1, (os.cpu_count() or 2) - 1)
