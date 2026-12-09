@@ -27,7 +27,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "data"))
 from tokenizer import TabTokenizer, stitch  # noqa: E402
 
-OPEN_STRING_MIDI = np.array([40, 45, 50, 55, 59, 64])  # keep in sync with preprocessing.py
+OPEN_STRING_MIDI = np.array([40, 45, 50, 55, 59, 64])  # keep in sync with preprocess_common.py
 
 
 def midi_to_hz(m):

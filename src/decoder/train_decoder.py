@@ -109,7 +109,7 @@ for _sub in (HERE, HERE.parent / "data", HERE.parent / "kong_wrapper", HERE.pare
     if str(_sub) not in sys.path:
         sys.path.insert(0, str(_sub))
 import eval_decoder as ev  # noqa: E402
-from loader import (GuitarSetDataset, collate, load_manifest,  # noqa: E402
+from loader import (TabDataset, collate, load_manifest,  # noqa: E402
                     load_split, load_synthtab_split)
 from lora import TunableKongEncoder, load_lora_state_dict, lora_parameters, lora_state_dict  # noqa: E402
 from tab_decoder import (ARCH_CONFIGS, DEFAULT_CONFIG, FFN_TYPES, KongTabDecoder,  # noqa: E402
@@ -390,7 +390,7 @@ def run(args, log=None):
         f"decoder {model.config}" + ("; bf16 autocast" if args.amp and device.type == "cuda" else ""))
     torch.manual_seed(args.seed)
     train_rows, val_rows, train_root, test_rows = training_data(args)
-    train_ds = GuitarSetDataset(train_rows, train_root, mode="random", targets=("tokens",),
+    train_ds = TabDataset(train_rows, train_root, mode="random", targets=("tokens",),
                                 crops_per_clip=args.crops_per_clip)
     if train_ds.tokenizer != model.tokenizer:
         raise ValueError(f"loader tokenizer {train_ds.tokenizer} != model's {model.tokenizer}")
@@ -401,7 +401,7 @@ def run(args, log=None):
     if val_rows is not None:
         # Fixed, non-overlapping windows (not random crops): a reproducible val set,
         # the same clips and windows every epoch so val loss is comparable over time.
-        val_ds = GuitarSetDataset(val_rows, train_root, mode="windows", targets=("tokens",))
+        val_ds = TabDataset(val_rows, train_root, mode="windows", targets=("tokens",))
         val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False,
                                 collate_fn=collate, num_workers=args.num_workers,
                                 pin_memory=device.type == "cuda")

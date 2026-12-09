@@ -58,7 +58,7 @@ for _sub in (HERE, HERE.parent / "data", HERE.parent / "kong_wrapper", HERE.pare
 import eval_head_c as ev  # noqa: E402
 from head_c import (IGNORE_INDEX, PIANO_KEYS, KongHeadC, as_piano,  # noqa: E402
                     predict_tab_grid, string_loss)
-from loader import GuitarSetDataset, collate, load_split  # noqa: E402
+from loader import TabDataset, collate, load_split  # noqa: E402
 from lora import TunableKongEncoder, load_lora_state_dict, lora_parameters, lora_state_dict  # noqa: E402
 from tab_metrics import frame_metrics  # noqa: E402
 
@@ -113,7 +113,7 @@ def build_cache(root, cache_dir, meta, make_encoder, device, log=print, track_id
     encoder = make_encoder().to(device).eval()
     t0 = time.time()
     for i, row in enumerate(todo.itertuples(index=False)):
-        ds = GuitarSetDataset(pd.DataFrame([row._asdict()]), root, mode="windows",
+        ds = TabDataset(pd.DataFrame([row._asdict()]), root, mode="windows",
                               targets=("string_per_pitch",))
         batch = collate([ds[k] for k in range(len(ds))])
         with torch.no_grad():
@@ -307,7 +307,7 @@ def run(args, log=None):
     torch.manual_seed(args.seed)
     loss_fn = make_loss(args)
     splits = load_split(args.root, args.test_player)
-    train_ds = GuitarSetDataset(splits["train"], args.root, mode="random",
+    train_ds = TabDataset(splits["train"], args.root, mode="random",
                                 targets=TARGETS[args.stage], crops_per_clip=args.crops_per_clip,
                                 kong_repo=args.kong_repo)
     loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate,

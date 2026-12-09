@@ -54,7 +54,7 @@ for _sub in (HERE, HERE.parent / "data", HERE.parent / "kong_wrapper", HERE.pare
 
 import eval_head_a as ev  # noqa: E402
 from head_a import KongHeadA, TabCNNHead, load_tabcnn_head, predict_tab_grid, tab_loss  # noqa: E402
-from loader import GuitarSetDataset, collate, load_split  # noqa: E402
+from loader import TabDataset, collate, load_split  # noqa: E402
 from lora import TunableKongEncoder, load_lora_state_dict, lora_parameters, lora_state_dict  # noqa: E402
 from tab_metrics import frame_metrics  # noqa: E402
 
@@ -159,7 +159,7 @@ def batch_to(batch, device):
 @torch.no_grad()
 def clip_windows(model, row, root, device):
     """Model output for all of a clip's non-overlapping 10-second windows."""
-    ds = GuitarSetDataset(pd.DataFrame([row._asdict()]), root, mode="windows")
+    ds = TabDataset(pd.DataFrame([row._asdict()]), root, mode="windows")
     batch = collate([ds[k] for k in range(len(ds))])
     b = batch_to(batch, device)
     return b, model(b["waveform"])
@@ -213,7 +213,7 @@ def run(args, log=None):
 
     torch.manual_seed(args.seed)
     splits = load_split(args.root, args.test_player)
-    train_ds = GuitarSetDataset(
+    train_ds = TabDataset(
         splits["train"], args.root, mode="random",
         crops_per_clip=args.crops_per_clip,
     )

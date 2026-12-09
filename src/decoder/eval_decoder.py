@@ -51,7 +51,7 @@ HERE = Path(__file__).resolve().parent
 for _sub in (HERE, HERE.parent / "data", HERE.parent / "kong_wrapper", HERE.parent / "metrics"):
     if str(_sub) not in sys.path:
         sys.path.insert(0, str(_sub))
-from loader import GuitarSetDataset, collate, load_manifest, load_split, notes_to_tab_grid  # noqa: E402
+from loader import TabDataset, collate, load_manifest, load_split, notes_to_tab_grid  # noqa: E402
 from lora import TunableKongEncoder, load_lora_state_dict  # noqa: E402
 from tab_decoder import KongTabDecoder  # noqa: E402
 from tab_metrics import aggregate, frame_metrics, note_metrics, playability  # noqa: E402
@@ -132,7 +132,7 @@ def decode_clips(model, rows, root, device, batch_size=16, amp=False, log=print,
     windows [(track_id, start_s, n_valid)])."""
     model.eval()
     tok = model.tokenizer
-    ds = GuitarSetDataset(rows, root, mode="windows")
+    ds = TabDataset(rows, root, mode="windows")
     loader = DataLoader(ds, batch_size=batch_size, shuffle=False, collate_fn=collate)
     parts, stats, windows = defaultdict(list), Counter(), []
     t0 = time.time()

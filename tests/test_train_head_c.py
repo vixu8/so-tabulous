@@ -21,7 +21,7 @@ sys.path.insert(0, str(SRC / "headC"))
 from train_head_c import (PIANO_KEYS, build_cache, cache_meta, load_windows,  # noqa: E402
                           parse_args, run, stage1_loss, stage2_loss)
 from loader import (IGNORE_INDEX, OPEN_STRING_MIDI, SAMPLE_RATE,  # noqa: E402
-                    GuitarSetDataset)
+                    TabDataset)
 
 KONG_DIR = SRC / "kong_wrapper"
 CHECKPOINT = KONG_DIR / "checkpoints" / "kong_note_pedal.pth"
@@ -107,7 +107,7 @@ def test_build_cache_shapes_reuse_and_meta_check(root, tmp_path):
         assert z["spp"].shape == (3, 1001, 88) and z["spp"].dtype == np.int8
         assert z["tab"].shape == (3, 1001, 6)
         rows = pd.read_csv(root / "manifest.csv", dtype={"player_id": str}).iloc[:1]
-        ds = GuitarSetDataset(rows, root, mode="windows", targets=("string_per_pitch",))
+        ds = TabDataset(rows, root, mode="windows", targets=("string_per_pitch",))
         assert list(z["n_valid"]) == [ds[k]["n_valid_frames"] for k in range(3)]
         assert np.array_equal(z["spp"][0], ds[0]["string_per_pitch"])
 

@@ -22,7 +22,7 @@ REPO = HERE.parents[1]
 for sub in (HERE, HERE.parent / "data", HERE.parent / "kong_wrapper"):
     if str(sub) not in sys.path:
         sys.path.insert(0, str(sub))
-from loader import GuitarSetDataset, collate, load_split  # noqa: E402
+from loader import TabDataset, collate, load_split  # noqa: E402
 from lora import TunableKongEncoder, lora_state_dict, load_lora_state_dict  # noqa: E402
 from kong_tab_diffusion import KongTabDiffusion  # noqa: E402
 
@@ -207,7 +207,7 @@ def run(args):
     splits = load_split(args.root, args.test_player)
     if len(splits["train"]) == 0:
         raise ValueError("training split is empty")
-    dataset = GuitarSetDataset(splits["train"], args.root, mode=args.crop_mode,
+    dataset = TabDataset(splits["train"], args.root, mode=args.crop_mode,
                                crops_per_clip=args.crops_per_clip)
     generator = torch.Generator().manual_seed(args.seed)
     loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True, collate_fn=collate,

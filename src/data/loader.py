@@ -4,7 +4,7 @@ One Dataset for every model (Head A, Head C, the AR decoder): each item is a
 10 s audio crop plus the targets each model needs, all built from the same crop.
 
     splits = load_split("features/v1", test_player="05")     # train = the other 5 players
-    train = GuitarSetDataset(splits["train"], "features/v1", mode="random",
+    train = TabDataset(splits["train"], "features/v1", mode="random",
                              targets=("string_per_pitch",))
     loader = DataLoader(train, batch_size=8, shuffle=True, num_workers=4,
                         collate_fn=collate)
@@ -61,7 +61,7 @@ import torch
 
 from tokenizer import PAD_ID, TabTokenizer
 
-# Keep in sync with preprocessing.py (tuning, MAX_FRET) and kong_encoder.py (audio grid).
+# Keep in sync with preprocess_common.py (tuning, MAX_FRET) and kong_encoder.py (audio grid).
 OPEN_STRING_MIDI = [40, 45, 50, 55, 59, 64]  # standard tuning, low E -> high e
 N_STRINGS = len(OPEN_STRING_MIDI)
 MAX_FRET = 19
@@ -228,8 +228,9 @@ def _kong_target_processor(repo_path=DEFAULT_KONG_REPO):
 
 # ----- dataset -----
 
-class GuitarSetDataset(torch.utils.data.Dataset):
-    """10 s crops of GuitarSet clips with tab / Kong / token targets. See module docstring."""
+class TabDataset(torch.utils.data.Dataset):
+    """10 s crops of preprocessed clips (GuitarSet or SynthTab) with tab / Kong /
+    token targets. See module docstring."""
 
     def __init__(self, rows, root, mode="random", targets=(), crops_per_clip=1,
                  kong_repo=DEFAULT_KONG_REPO):

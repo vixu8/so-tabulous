@@ -26,8 +26,8 @@ HDF5 contents (Kong-compatible fields + tab additions):
 Velocity is a placeholder (GuitarSet has none): mask the velocity loss in training.
 
 Usage:
-  python src/data/preprocessing.py --test_player 05
-  python src/data/preprocessing.py --test_player 05 --skip_download
+  python src/data/preprocess_guitarset.py --test_player 05
+  python src/data/preprocess_guitarset.py --test_player 05 --skip_download
 
 There is no validation player (team convention, same as TabCNN). --val_player is
 kept only so features/v1, built with --val_player 04 --test_player 05, can be
@@ -60,11 +60,10 @@ import h5py
 import librosa
 import numpy as np
 
-SAMPLE_RATE = 16000                       # Kong's input sample rate
-OPEN_STRING_MIDI = [40, 45, 50, 55, 59, 64]  # standard tuning, low E -> high e
+from preprocess_common import (MAX_FRET, OPEN_STRING_MIDI, SAMPLE_RATE,
+                               float32_to_int16, to_kong_events)
+
 STRING_NAMES = ["E", "A", "D", "G", "B", "e"]  # mirdata's keys for track.notes
-MAX_FRET = 19                             # matches TabCNN's output range
-PLACEHOLDER_VELOCITY = 64
 PLAYERS = ["00", "01", "02", "03", "04", "05"]
 
 
@@ -108,40 +107,6 @@ def clean_string_notes(note_data, string_idx, stats):
         cleaned.append(note)
 
     return [(string_idx, fret, on, off, pitch) for on, off, pitch, fret in cleaned]
-
-
-def to_kong_events(tab_notes, stats):
-    """Pitch-level note events for Kong's target processor.
-
-    Unisons (same pitch on two strings at once) are merged into one note,
-    since Kong's targets are per pitch, not per string.
-    """
-    intervals_by_pitch = defaultdict(list)
-    for _, _, onset, offset, pitch in tab_notes:
-        intervals_by_pitch[pitch].append([onset, offset])
-
-    events = []  # (time, order, message); offsets sort before onsets at equal times
-    for pitch, intervals in intervals_by_pitch.items():
-        intervals.sort()
-        merged = []
-        for onset, offset in intervals:
-            if merged and onset < merged[-1][1]:
-                merged[-1][1] = max(merged[-1][1], offset)
-                stats["merged_unisons"] += 1
-            else:
-                merged.append([onset, offset])
-        for onset, offset in merged:
-            events.append((onset, 1, f"note_on channel=0 note={pitch} "
-                                     f"velocity={PLACEHOLDER_VELOCITY} time=0"))
-            events.append((offset, 0, f"note_on channel=0 note={pitch} "
-                                      f"velocity=0 time=0"))
-    events.sort(key=lambda e: (e[0], e[1]))
-    return [e[2] for e in events], np.array([e[0] for e in events], dtype=np.float32)
-
-
-def float32_to_int16(x):
-    # Same conversion as Kong's piano_transcription utilities.
-    return (np.clip(x, -1, 1) * 32767.0).astype(np.int16)
 
 
 def write_hdf5(path, waveform, midi_events, midi_event_times, tab_notes, meta):

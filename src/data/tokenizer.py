@@ -7,7 +7,7 @@ Each note becomes 4 tokens, ONSET DUR STRING FRET, and one window becomes
 Notes are ordered by (onset frame, string), so the notes of a chord share one
 ONSET value and are written from the low E string up.
 
-Notes go in and come out in the same format as `tab_notes` from preprocessing.py:
+Notes go in and come out in the same format as `tab_notes` from preprocess_guitarset.py:
     float (N, 4) = [string, fret, onset_s, offset_s], string 0 = low E.
 
 Time:
@@ -48,10 +48,10 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
-# Keep in sync with preprocessing.py. It isn't imported because importing it pulls
-# in mirdata, librosa and h5py.
-N_STRINGS = 6  # len(preprocessing.OPEN_STRING_MIDI)
-MAX_FRET = 19  # preprocessing.MAX_FRET
+# Keep in sync with preprocess_common.py (duplicated, not imported, to keep this
+# module numpy-only with no data-layer dependencies).
+N_STRINGS = 6  # len(preprocess_common.OPEN_STRING_MIDI)
+MAX_FRET = 19  # preprocess_common.MAX_FRET
 
 PAD_ID, BOS_ID, EOS_ID = 0, 1, 2
 N_SPECIAL = 3

@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 for sub in (HERE, HERE.parent / "data", HERE.parent / "kong_wrapper", HERE.parent / "metrics"):
     if str(sub) not in sys.path:
         sys.path.insert(0, str(sub))
-from loader import GuitarSetDataset, collate, load_split  # noqa: E402
+from loader import TabDataset, collate, load_split  # noqa: E402
 from tab_metrics import aggregate, frame_metrics, note_metrics, playability, tab_grid_to_notes  # noqa: E402
 from lora import TunableKongEncoder  # noqa: E402
 from kong_tab_diffusion import KongTabDiffusion  # noqa: E402
@@ -65,7 +65,7 @@ def evaluate(model, run_dir, args, device, log=print):
     for track, relative in zip(rows.track_id, rows.hdf5_path):
         with h5py.File(Path(args["root"]) / str(relative).replace("\\", "/"), "r") as hf:
             references[str(track)] = hf["tab_notes"][:]
-    dataset = GuitarSetDataset(rows, args["root"], mode="windows")
+    dataset = TabDataset(rows, args["root"], mode="windows")
     loader = DataLoader(dataset, batch_size=args.get("decode_batch", 8), collate_fn=collate)
     methods = [("one_pass", 1)] + [("diffusion", s) for s in args.get("inference_steps", [25])]
     results = {"selection": "last epoch; no test-player tuning", "run_args": args,

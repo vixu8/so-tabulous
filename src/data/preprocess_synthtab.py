@@ -14,19 +14,19 @@ every guitar track of a song lands in the same split -- no leakage into val.
 subset ships no split file; swap in SynthTab's official split for the full
 dataset. There is no leave-one-player-out regrouping here (that is GuitarSet's
 scheme): to build a dataset, filter the manifest and hand the rows straight to
-GuitarSetDataset, e.g.
+TabDataset, e.g.
 
     import pandas as pd
-    from loader import GuitarSetDataset, collate
+    from loader import TabDataset, collate
     m = pd.read_csv("features/synthtab/manifest.csv")
-    train = GuitarSetDataset(m[m.split == "train"], "features/synthtab",
+    train = TabDataset(m[m.split == "train"], "features/synthtab",
                              mode="random", targets=("tokens",))
 
 Tracks with a non-standard tuning (capo / drop / alternate) are skipped: they
 can't be represented in standard-tuning fret space. See the SynthTab layout note
 and load_raw_notes below.
 
-HDF5 contents (identical schema to preprocessing.py):
+HDF5 contents (identical schema to preprocess_guitarset.py):
   attrs:    split, duration, sample_rate, track_id, tab_id, synth
   waveform:        int16, 16 kHz mono
   midi_event:      bytes "note_on channel=0 note=.. velocity=.. time=0"   (Kong)
@@ -59,9 +59,9 @@ import h5py
 import librosa
 import numpy as np
 
-# Reuse GuitarSet's helpers so the two datasets stay byte-compatible.
-from preprocessing import (MAX_FRET, OPEN_STRING_MIDI, SAMPLE_RATE,
-                           float32_to_int16, to_kong_events)
+# Reuse the shared helpers so the two datasets stay byte-compatible.
+from preprocess_common import (MAX_FRET, OPEN_STRING_MIDI, SAMPLE_RATE,
+                               float32_to_int16, to_kong_events)
 
 N_STRINGS = len(OPEN_STRING_MIDI)
 SPLITS = ("train", "val")          # SynthTab is training-only; GuitarSet is the test set
@@ -247,7 +247,7 @@ def load_raw_notes(track):
 
 
 # --------------------------------------------------------------------------- #
-# Cleaning (dataset-agnostic) -- mirrors preprocessing.clean_string_notes.
+# Cleaning (dataset-agnostic) -- mirrors preprocess_guitarset.clean_string_notes.
 # --------------------------------------------------------------------------- #
 
 def clean_tab_notes(raw_notes, stats):
@@ -294,7 +294,7 @@ def clean_tab_notes(raw_notes, stats):
 
 
 def write_hdf5(path, waveform, midi_events, midi_event_times, tab_notes, meta):
-    """Same datasets as preprocessing.write_hdf5; SynthTab-flavoured string attrs."""
+    """Same datasets as preprocess_guitarset.write_hdf5; SynthTab-flavoured string attrs."""
     with h5py.File(path, "w") as hf:
         for key in ["split", "track_id", "tab_id", "synth"]:
             hf.attrs.create(key, data=meta[key].encode(), dtype="S100")

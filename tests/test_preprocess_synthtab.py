@@ -9,7 +9,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src" / "data"))
-from loader import GuitarSetDataset  # noqa: E402
+from loader import TabDataset  # noqa: E402
 from preprocess_synthtab import (FLIP_STRING_ORDER, N_STRINGS,  # noqa: E402
                                  OPEN_STRING_MIDI, SPLITS, SYNTHTAB_PPQ,
                                  SkipTrack, SynthTabTrack, _flip_string,
@@ -159,7 +159,7 @@ def test_clip_round_trips_through_loader_and_tokenizer(tmp_path):
     _write_clip(hdf5_dir / "clip0.h5", tab_notes)
 
     rows = pd.DataFrame([{"track_id": "clip0", "hdf5_path": "hdf5s/clip0.h5"}])
-    ds = GuitarSetDataset(rows, str(tmp_path), mode="windows", targets=("tokens",))
+    ds = TabDataset(rows, str(tmp_path), mode="windows", targets=("tokens",))
     item = ds[0]  # first 10 s window, start_s = 0
 
     tok = TabTokenizer()

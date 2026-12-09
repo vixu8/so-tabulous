@@ -16,7 +16,7 @@ for sub in ("decoder", "data", "kong_wrapper"):
     sys.path.insert(0, str(REPO / "src" / sub))
 
 import torch
-from loader import GuitarSetDataset, collate, load_split
+from loader import TabDataset, collate, load_split
 from lora import TunableKongEncoder
 from tab_decoder import KongTabDecoder, split_tokens, token_accuracy, token_loss
 from tokenizer import EOS_ID, TYPE_NAMES
@@ -53,7 +53,7 @@ def main():
         rows = rows[rows.track_id == args.track_id]
     if rows.empty:
         p.error("no matching training clips")
-    ds = GuitarSetDataset(rows, args.root, mode="windows", targets=("tokens",))
+    ds = TabDataset(rows, args.root, mode="windows", targets=("tokens",))
     indices = [args.window_index] if args.window_index is not None else range(len(ds))
     item = None
     for index in indices:

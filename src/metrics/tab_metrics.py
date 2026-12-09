@@ -39,7 +39,7 @@ import mir_eval
 import numpy as np
 import torch
 
-# Keep in sync with src/data/preprocessing.py and src/data/loader.py.
+# Keep in sync with src/data/preprocess_common.py and src/data/loader.py.
 OPEN_STRING_MIDI = np.array([40, 45, 50, 55, 59, 64])  # standard tuning, low E -> high e
 N_STRINGS = len(OPEN_STRING_MIDI)
 MAX_FRET = 19

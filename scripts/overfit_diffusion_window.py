@@ -14,7 +14,7 @@ import torch
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src/diffusion"))
 from train_diffusion import autocast, build_model, parse_args, pick_device, snapshot  # noqa: E402
-from loader import GuitarSetDataset, collate, load_split  # noqa: E402
+from loader import TabDataset, collate, load_split  # noqa: E402
 
 
 def main():
@@ -34,7 +34,7 @@ def main():
     rows = rows[rows.track_id == local.track_id]
     if len(rows) != 1:
         p.error("track_id must identify exactly one clip in the training players")
-    dataset = GuitarSetDataset(rows, args.root, mode="windows")
+    dataset = TabDataset(rows, args.root, mode="windows")
     if not 0 <= local.window < len(dataset):
         p.error("window index out of range")
     device = pick_device(args.device)

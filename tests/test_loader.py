@@ -10,17 +10,17 @@ import torch
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src" / "data"))
 from loader import (BEGIN_NOTE, IGNORE_INDEX, KONG_ROLLS, N_FRAMES, OPEN_STRING_MIDI,  # noqa: E402
-                     SAMPLE_RATE, SEGMENT_SAMPLES, GuitarSetDataset, _kong_target_processor,
+                     SAMPLE_RATE, SEGMENT_SAMPLES, TabDataset, _kong_target_processor,
                      collate, load_split, notes_to_tab_grid, tab_to_string_per_pitch)
 from tokenizer import PAD_ID, TabTokenizer  # noqa: E402
 
 REAL_ROOT = REPO / "features" / "v1"
 
 
-# ----- synthetic clips in preprocessing.py's HDF5 schema -----
+# ----- synthetic clips in preprocess_guitarset.py's HDF5 schema -----
 
 def kong_events(tab_notes):
-    """Pitch-level note_on events like preprocessing.to_kong_events (no unisons here)."""
+    """Pitch-level note_on events like preprocess_common.to_kong_events (no unisons here)."""
     events = []
     for string, fret, on, off in tab_notes:
         pitch = OPEN_STRING_MIDI[int(string)] + int(fret)
@@ -151,7 +151,7 @@ def test_string_per_pitch_unison_keeps_lower_string():
 # ----- dataset -----
 
 def test_random_item_shapes(splits, root):
-    ds = GuitarSetDataset(splits["train"], root, mode="random")
+    ds = TabDataset(splits["train"], root, mode="random")
     assert len(ds) == 10
     item = ds[0]
     assert item["waveform"].shape == (SEGMENT_SAMPLES,) and item["waveform"].dtype == np.float32
@@ -161,7 +161,7 @@ def test_random_item_shapes(splits, root):
 
 
 def test_random_crops_reproducible_and_per_clip_count(splits, root):
-    ds = GuitarSetDataset(splits["train"], root, mode="random", crops_per_clip=3)
+    ds = TabDataset(splits["train"], root, mode="random", crops_per_clip=3)
     assert len(ds) == 30
     torch.manual_seed(0)
     a = [ds[i]["start_s"] for i in range(5)]
@@ -171,7 +171,7 @@ def test_random_crops_reproducible_and_per_clip_count(splits, root):
 
 
 def test_random_crop_audio_and_labels_line_up(splits, root):
-    ds = GuitarSetDataset(splits["train"], root, mode="random")
+    ds = TabDataset(splits["train"], root, mode="random")
     torch.manual_seed(1)
     item = ds[0]
     start = round(item["start_s"] * SAMPLE_RATE)
@@ -185,7 +185,7 @@ def test_random_crop_audio_and_labels_line_up(splits, root):
 
 
 def test_windows_cover_clip_and_pad_last(splits, root):
-    ds = GuitarSetDataset(splits["test"], root, mode="windows")
+    ds = TabDataset(splits["test"], root, mode="windows")
     assert len(ds) == 2 * 3  # 25 s -> windows at 0, 10, 20
     items = [ds[i] for i in range(3)]
     assert [it["start_s"] for it in items] == [0.0, 10.0, 20.0]
@@ -196,7 +196,7 @@ def test_windows_cover_clip_and_pad_last(splits, root):
 
 
 def test_tokens_match_tokenizer(splits, root):
-    ds = GuitarSetDataset(splits["test"], root, mode="windows", targets=("tokens",))
+    ds = TabDataset(splits["test"], root, mode="windows", targets=("tokens",))
     tok = TabTokenizer()
     for i in range(3):
         item = ds[i]
@@ -204,7 +204,7 @@ def test_tokens_match_tokenizer(splits, root):
 
 
 def test_collate(splits, root):
-    ds = GuitarSetDataset(splits["test"], root, mode="windows",
+    ds = TabDataset(splits["test"], root, mode="windows",
                           targets=("tokens", "string_per_pitch"))
     batch = collate([ds[0], ds[2]])
     assert batch["waveform"].shape == (2, SEGMENT_SAMPLES) and batch["waveform"].dtype == torch.float32
@@ -219,18 +219,18 @@ def test_collate(splits, root):
 
 
 def test_collate_works_in_dataloader(splits, root):
-    ds = GuitarSetDataset(splits["train"], root, mode="random", targets=("string_per_pitch",))
+    ds = TabDataset(splits["train"], root, mode="random", targets=("string_per_pitch",))
     batch = next(iter(torch.utils.data.DataLoader(ds, batch_size=4, collate_fn=collate)))
     assert batch["tab"].shape == (4, N_FRAMES, 6)
 
 
 def test_bad_arguments(splits, root):
     with pytest.raises(ValueError):
-        GuitarSetDataset(splits["train"], root, mode="sliding")
+        TabDataset(splits["train"], root, mode="sliding")
     with pytest.raises(ValueError):
-        GuitarSetDataset(splits["train"], root, targets=("velocity",))
+        TabDataset(splits["train"], root, targets=("velocity",))
     with pytest.raises(ValueError):
-        GuitarSetDataset(splits["train"], root, crops_per_clip=0)
+        TabDataset(splits["train"], root, crops_per_clip=0)
 
 
 # ----- Kong targets (need the cloned Kong repo) -----
@@ -239,7 +239,7 @@ def test_kong_targets(splits, root):
     ok, reason = kong_available()
     if not ok:
         pytest.skip(reason)
-    ds = GuitarSetDataset(splits["test"], root, mode="windows", targets=("kong",))
+    ds = TabDataset(splits["test"], root, mode="windows", targets=("kong",))
     first, second = ds[0], ds[1]
     for key in KONG_ROLLS:
         assert first[key].shape == (N_FRAMES, 88) and first[key].dtype == np.float32
@@ -262,7 +262,7 @@ def test_kong_targets(splits, root):
 @pytest.mark.skipif(not (REAL_ROOT / "manifest.csv").is_file(), reason="features/v1 not present")
 def test_real_data_every_note_onset_in_windows():
     manifest = pd.read_csv(REAL_ROOT / "manifest.csv", dtype={"player_id": str})
-    ds = GuitarSetDataset(manifest, REAL_ROOT, mode="windows")
+    ds = TabDataset(manifest, REAL_ROOT, mode="windows")
     by_clip = {}
     for i in range(len(ds)):
         item = ds[i]
