@@ -18,6 +18,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
 
+# N_STRINGS / IGNORE_INDEX mirror src/data/constants.py; head_a is imported standalone
+# (without the data layer on sys.path), so it keeps its own copy. N_CLASSES is head-A
+# specific (0 = silent, 1..20 = frets 0..19).
 N_STRINGS = 6
 N_CLASSES = 21
 IGNORE_INDEX = -100

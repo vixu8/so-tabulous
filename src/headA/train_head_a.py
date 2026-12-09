@@ -48,7 +48,8 @@ import torch
 from torch.utils.data import DataLoader
 
 HERE = Path(__file__).resolve().parent
-for _sub in (HERE, HERE.parent / "data", HERE.parent / "kong_wrapper", HERE.parent / "metrics"):
+for _sub in (HERE, HERE.parent, HERE.parent / "data", HERE.parent / "kong_wrapper",
+             HERE.parent / "metrics"):
     if str(_sub) not in sys.path:
         sys.path.insert(0, str(_sub))
 
@@ -57,6 +58,7 @@ from head_a import KongHeadA, TabCNNHead, load_tabcnn_head, predict_tab_grid, ta
 from loader import TabDataset, collate, load_split  # noqa: E402
 from lora import TunableKongEncoder, load_lora_state_dict, lora_parameters, lora_state_dict  # noqa: E402
 from tab_metrics import frame_metrics  # noqa: E402
+from train_common import Logger, batch_to, cpu_state  # noqa: E402
 
 REPO = HERE.parents[1]
 DEFAULT_KONG_REPO = HERE.parent / "kong_wrapper" / "third_party" / "piano_transcription"
@@ -127,14 +129,10 @@ def trainable(model):
     return groups
 
 
-def _cpu_state(module):
-    return {k: v.detach().cpu().clone() for k, v in module.state_dict().items()}
-
-
 def snapshot(model):
     return {
         "lora": lora_state_dict(model.encoder.note_model),
-        "head": _cpu_state(model.head),
+        "head": cpu_state(model.head),
     }
 
 
@@ -151,11 +149,6 @@ def loss_fn(logits, batch):
     return loss, {"tab": loss}
 
 
-def batch_to(batch, device):
-    return {k: (v.to(device, non_blocking=True) if torch.is_tensor(v) else v)
-            for k, v in batch.items()}
-
-
 @torch.no_grad()
 def clip_windows(model, row, root, device):
     """Model output for all of a clip's non-overlapping 10-second windows."""
@@ -163,17 +156,6 @@ def clip_windows(model, row, root, device):
     batch = collate([ds[k] for k in range(len(ds))])
     b = batch_to(batch, device)
     return b, model(b["waveform"])
-
-
-class Logger:
-    def __init__(self, path):
-        self.path = Path(path)
-
-    def __call__(self, *parts):
-        line = " ".join(str(p) for p in parts)
-        print(line, flush=True)
-        with self.path.open("a") as f:
-            f.write(line + "\n")
 
 
 def sounding_stats(logits, batch):

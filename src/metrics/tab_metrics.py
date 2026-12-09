@@ -39,11 +39,10 @@ import mir_eval
 import numpy as np
 import torch
 
-# Keep in sync with src/data/preprocess_common.py and src/data/loader.py.
-OPEN_STRING_MIDI = np.array([40, 45, 50, 55, 59, 64])  # standard tuning, low E -> high e
-N_STRINGS = len(OPEN_STRING_MIDI)
-MAX_FRET = 19
-FRAMES_PER_SECOND = 100
+from constants import FRAMES_PER_SECOND, MAX_FRET, N_STRINGS
+from constants import OPEN_STRING_MIDI as _OPEN_STRING_MIDI
+
+OPEN_STRING_MIDI = np.array(_OPEN_STRING_MIDI)  # standard tuning, low E -> high e
 
 N_GUITAR_PITCHES = 44          # MIDI 40..83, TabCNN's pitch vector
 LOWEST_GUITAR_MIDI = 40

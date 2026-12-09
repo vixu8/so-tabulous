@@ -105,7 +105,8 @@ import torch
 from torch.utils.data import DataLoader
 
 HERE = Path(__file__).resolve().parent
-for _sub in (HERE, HERE.parent / "data", HERE.parent / "kong_wrapper", HERE.parent / "metrics"):
+for _sub in (HERE, HERE.parent, HERE.parent / "data", HERE.parent / "kong_wrapper",
+             HERE.parent / "metrics"):
     if str(_sub) not in sys.path:
         sys.path.insert(0, str(_sub))
 import eval_decoder as ev  # noqa: E402
@@ -115,6 +116,7 @@ from lora import TunableKongEncoder, load_lora_state_dict, lora_parameters, lora
 from tab_decoder import (ARCH_CONFIGS, DEFAULT_CONFIG, FFN_TYPES, KongTabDecoder,  # noqa: E402
                          split_tokens, token_accuracy, token_loss)
 from tokenizer import PAD_ID, TabTokenizer  # noqa: E402
+from train_common import Logger, batch_to, cpu_state  # noqa: E402
 
 REPO = HERE.parents[1]
 DEFAULT_KONG_REPO = HERE.parent / "kong_wrapper" / "third_party" / "piano_transcription"
@@ -248,15 +250,11 @@ def lr_lambda(warmup_steps, total_steps):
     return f
 
 
-def _cpu_state(module):
-    return {k: v.detach().cpu().clone() for k, v in module.state_dict().items()}
-
-
 def snapshot(model, kong_init="pretrained"):
     state = {"lora": lora_state_dict(model.encoder.note_model),
-             "decoder": _cpu_state(model.decoder)}
+             "decoder": cpu_state(model.decoder)}
     if kong_init == "random":                      # the whole trained Kong (+ BN stats)
-        state["kong"] = _cpu_state(model.encoder.note_model)
+        state["kong"] = cpu_state(model.encoder.note_model)
     return state
 
 
@@ -269,22 +267,6 @@ def restore(model, state):
 
 
 # ----- training -----
-
-def batch_to(batch, device):
-    return {k: (v.to(device, non_blocking=True) if torch.is_tensor(v) else v)
-            for k, v in batch.items()}
-
-
-class Logger:
-    def __init__(self, path):
-        self.path = Path(path)
-
-    def __call__(self, *parts):
-        line = " ".join(str(p) for p in parts)
-        print(line, flush=True)
-        with open(self.path, "a") as f:
-            f.write(line + "\n")
-
 
 def fmt_time(seconds):
     """45 s, 12m05s, 3h02m."""

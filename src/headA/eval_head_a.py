@@ -42,12 +42,12 @@ HERE = Path(__file__).resolve().parent
 for _sub in (HERE, HERE.parent / "data", HERE.parent / "metrics"):
     if str(_sub) not in sys.path:
         sys.path.insert(0, str(_sub))
+from constants import FRAMES_PER_SECOND  # noqa: E402
 from eval_common import make_pool, pooled_f1_row, reference_notes, stitch_windows  # noqa: E402
 from head_a import predict_tab_grid  # noqa: E402
 from loader import load_split  # noqa: E402
 from tab_metrics import aggregate, note_metrics, playability, tab_grid_to_notes  # noqa: E402
 
-FRAMES_PER_SECOND = 100
 FIXED = (0.5, 1)                    # (sounding threshold, min_frames): the headline setting
 ARGMAX = (None, 1)                  # KongHeadA.predict, every run kept (reference)
 SETTINGS = {"fixed": FIXED, "argmax": ARGMAX}

@@ -42,12 +42,12 @@ HERE = Path(__file__).resolve().parent
 for _sub in (HERE, HERE.parent / "data", HERE.parent / "metrics"):
     if str(_sub) not in sys.path:
         sys.path.insert(0, str(_sub))
+from constants import FRAMES_PER_SECOND  # noqa: E402
 from eval_common import make_pool, pooled_f1_row, reference_notes, stitch_windows  # noqa: E402
 from head_c import HeadC, as_piano, assign_strings  # noqa: E402
 from loader import load_split  # noqa: E402
 from tab_metrics import aggregate, note_metrics, playability  # noqa: E402
 
-FRAMES_PER_SECOND = 100
 GUITAR_PITCHES = slice(19, 63)      # Kong indices of MIDI 40..83
 GUITAR_INDEX_OFFSET = 19            # sliced index i is Kong index i + 19
 KONG_DEFAULTS = {"onset": 0.3, "offset": 0.3, "frame": 0.1}   # pytorch/inference.py

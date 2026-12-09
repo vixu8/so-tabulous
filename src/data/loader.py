@@ -59,21 +59,15 @@ import numpy as np
 import pandas as pd
 import torch
 
+from constants import (BEGIN_NOTE, FRAMES_PER_SECOND, IGNORE_INDEX, MAX_FRET, N_PITCHES,
+                       N_STRINGS, OPEN_STRING_MIDI, SAMPLE_RATE)
 from tokenizer import PAD_ID, TabTokenizer
 
-# Keep in sync with preprocess_common.py (tuning, MAX_FRET) and kong_encoder.py (audio grid).
-OPEN_STRING_MIDI = [40, 45, 50, 55, 59, 64]  # standard tuning, low E -> high e
-N_STRINGS = len(OPEN_STRING_MIDI)
-MAX_FRET = 19
-SAMPLE_RATE = 16_000
-FRAMES_PER_SECOND = 100
+# Derived from the shared constants above (kong_encoder.py uses the same audio grid).
 HOP_SAMPLES = SAMPLE_RATE // FRAMES_PER_SECOND             # 160
 SEGMENT_SECONDS = 10.0
 SEGMENT_SAMPLES = int(SEGMENT_SECONDS * SAMPLE_RATE)       # 160000
 N_FRAMES = SEGMENT_SAMPLES // HOP_SAMPLES + 1              # 1001, Kong's T for 10 s
-BEGIN_NOTE = 21                                            # Kong pitch index 0 = MIDI 21 (A0)
-N_PITCHES = 88
-IGNORE_INDEX = -100                                        # torch cross-entropy default
 
 KONG_ROLLS = ("reg_onset_roll", "reg_offset_roll", "frame_roll", "mask_roll",
               "onset_roll", "offset_roll")

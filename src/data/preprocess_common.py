@@ -9,9 +9,8 @@ from collections import defaultdict
 
 import numpy as np
 
-SAMPLE_RATE = 16000                          # Kong's input sample rate
-OPEN_STRING_MIDI = [40, 45, 50, 55, 59, 64]  # standard tuning, low E -> high e
-MAX_FRET = 19                                # matches TabCNN's output range
+from constants import MAX_FRET, OPEN_STRING_MIDI, SAMPLE_RATE
+
 PLACEHOLDER_VELOCITY = 64
 
 

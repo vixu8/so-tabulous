@@ -48,10 +48,7 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
-# Keep in sync with preprocess_common.py (duplicated, not imported, to keep this
-# module numpy-only with no data-layer dependencies).
-N_STRINGS = 6  # len(preprocess_common.OPEN_STRING_MIDI)
-MAX_FRET = 19  # preprocess_common.MAX_FRET
+from constants import MAX_FRET, N_STRINGS
 
 PAD_ID, BOS_ID, EOS_ID = 0, 1, 2
 N_SPECIAL = 3

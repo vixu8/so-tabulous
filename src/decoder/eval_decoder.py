@@ -50,6 +50,7 @@ HERE = Path(__file__).resolve().parent
 for _sub in (HERE, HERE.parent / "data", HERE.parent / "kong_wrapper", HERE.parent / "metrics"):
     if str(_sub) not in sys.path:
         sys.path.insert(0, str(_sub))
+from constants import FRAMES_PER_SECOND  # noqa: E402
 from eval_common import reference_notes  # noqa: E402
 from loader import TabDataset, collate, load_manifest, load_split, notes_to_tab_grid  # noqa: E402
 from lora import TunableKongEncoder, load_lora_state_dict  # noqa: E402
@@ -57,7 +58,6 @@ from tab_decoder import KongTabDecoder  # noqa: E402
 from tab_metrics import aggregate, frame_metrics, note_metrics, playability  # noqa: E402
 from tokenizer import TabTokenizer, stitch  # noqa: E402
 
-FRAMES_PER_SECOND = 100
 DECODING_DEFAULTS = {"decoding": ["greedy", "beam"], "beam_size": 4, "length_penalty": 1.0,
                      "max_chord_span": None}
 

@@ -52,7 +52,8 @@ import torch
 from torch.utils.data import DataLoader
 
 HERE = Path(__file__).resolve().parent
-for _sub in (HERE, HERE.parent / "data", HERE.parent / "kong_wrapper", HERE.parent / "metrics"):
+for _sub in (HERE, HERE.parent, HERE.parent / "data", HERE.parent / "kong_wrapper",
+             HERE.parent / "metrics"):
     if str(_sub) not in sys.path:
         sys.path.insert(0, str(_sub))
 import eval_head_c as ev  # noqa: E402
@@ -61,6 +62,7 @@ from head_c import (IGNORE_INDEX, PIANO_KEYS, KongHeadC, as_piano,  # noqa: E402
 from loader import TabDataset, collate, load_split  # noqa: E402
 from lora import TunableKongEncoder, load_lora_state_dict, lora_parameters, lora_state_dict  # noqa: E402
 from tab_metrics import frame_metrics  # noqa: E402
+from train_common import Logger, batch_to, cpu_state  # noqa: E402
 
 CACHE_VERSION = 1
 DEFAULT_THRESHOLD = 0.5                    # Kong frame_output threshold for frame-level metrics
@@ -228,11 +230,6 @@ def make_loss(args):
 
 # ----- training -----
 
-def batch_to(batch, device):
-    return {k: (v.to(device, non_blocking=True) if torch.is_tensor(v) else v)
-            for k, v in batch.items()}
-
-
 def pick_device(name):
     if name != "auto":
         return torch.device(name)
@@ -241,17 +238,6 @@ def pick_device(name):
     if torch.backends.mps.is_available():
         return torch.device("mps")
     return torch.device("cpu")
-
-
-class Logger:
-    def __init__(self, path):
-        self.path = Path(path)
-
-    def __call__(self, *parts):
-        line = " ".join(str(p) for p in parts)
-        print(line, flush=True)
-        with open(self.path, "a") as f:
-            f.write(line + "\n")
 
 
 def stage1_dir(args):
@@ -281,7 +267,7 @@ def trainable(model):
 
 def snapshot(model):
     return {"lora": lora_state_dict(model.encoder.note_model),
-            "head": {k: v.detach().cpu().clone() for k, v in model.head.state_dict().items()}}
+            "head": cpu_state(model.head)}
 
 
 def restore(model, state):

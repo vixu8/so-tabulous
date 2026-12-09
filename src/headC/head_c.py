@@ -28,7 +28,8 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
-# Keep in sync with src/data/preprocess_common.py and src/data/loader.py.
+# Local mirror of src/data/constants.py: head_c is imported standalone (without the
+# data layer on sys.path), so it keeps its own copy. Keep these in sync with it.
 OPEN_STRING_MIDI = [40, 45, 50, 55, 59, 64]  # standard tuning, low E -> high e
 N_STRINGS = len(OPEN_STRING_MIDI)
 MAX_FRET = 19
