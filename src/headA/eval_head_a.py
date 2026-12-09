@@ -30,13 +30,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import multiprocessing as mp
 import os
 import sys
 import time
 from pathlib import Path
 
-import h5py
 import numpy as np
 import torch
 
@@ -44,12 +42,12 @@ HERE = Path(__file__).resolve().parent
 for _sub in (HERE, HERE.parent / "data", HERE.parent / "metrics"):
     if str(_sub) not in sys.path:
         sys.path.insert(0, str(_sub))
+from eval_common import make_pool, pooled_f1_row, reference_notes, stitch_windows  # noqa: E402
 from head_a import predict_tab_grid  # noqa: E402
 from loader import load_split  # noqa: E402
 from tab_metrics import aggregate, note_metrics, playability, tab_grid_to_notes  # noqa: E402
 
 FRAMES_PER_SECOND = 100
-FRAMES_PER_WINDOW = 1000            # frame 1000 of a window = frame 0 of the next
 FIXED = (0.5, 1)                    # (sounding threshold, min_frames): the headline setting
 ARGMAX = (None, 1)                  # KongHeadA.predict, every run kept (reference)
 SETTINGS = {"fixed": FIXED, "argmax": ARGMAX}
@@ -61,26 +59,6 @@ def setting_key(setting):
 
 
 # ----- clip inputs -----
-
-def stitch_windows(x, n_valid):
-    """(W, T, ...) non-overlapping windows -> one clip (1000 * (W - 1) + n_valid[-1], ...).
-
-    Same as eval_head_c.stitch_windows; keep in sync.
-    """
-    x = np.asarray(x) if not torch.is_tensor(x) else x
-    parts = [x[i, :FRAMES_PER_WINDOW] for i in range(len(x) - 1)]
-    parts.append(x[-1, :int(n_valid[-1])])
-    return torch.cat(parts) if torch.is_tensor(x) else np.concatenate(parts)
-
-
-def reference_notes(root, rows):
-    """{track_id: tab_notes} from the clips' HDF5 files. Same as eval_head_c; keep in sync."""
-    refs = {}
-    for track_id, rel in zip(rows.track_id, rows.hdf5_path):
-        with h5py.File(Path(root) / rel, "r") as hf:
-            refs[track_id] = hf["tab_notes"][:]
-    return refs
-
 
 def clip_probs(cache_dir, track_id):
     """Cached class probabilities for one whole clip: float16 (T, 6, 21)."""
@@ -109,11 +87,6 @@ def _score_clip(task):
                                                "playability": playability(est)},
                                    "est": est}
     return track_id, results
-
-
-def make_pool(workers):
-    """A spawn pool for score_clips (None for workers <= 1). Reuse it across calls."""
-    return mp.get_context("spawn").Pool(workers) if workers > 1 else None
 
 
 def score_clips(clips, refs, sounds=(FIXED[0], ARGMAX[0]), min_frames=(1,), pool=None,
@@ -149,12 +122,6 @@ def evaluate_split(rows, root, cache_dir, sounds, min_frames, workers, log=print
 
 # ----- main -----
 
-def _row(name, agg):
-    g = lambda k: agg[k]["pooled"]["f1"]  # noqa: E731
-    return (f"{name:<28} {g('note_onset'):.3f}   {g('note_offset'):.3f}    {g('tab_onset'):.3f}"
-            f"   {g('tab_offset'):.3f}    {agg['playability']['pooled']['rate']:.3f}")
-
-
 def run(run_dir, workers=None, log=print):
     run_dir = Path(run_dir)
     args = torch.load(run_dir / "final.pt", map_location="cpu", weights_only=False)["args"]
@@ -179,8 +146,8 @@ def run(run_dir, workers=None, log=print):
              **{f"{t}__ref": n for t, n in refs.items()})
 
     log("\n" + f"{'pooled F1 / playability':<28} note    note+off  tab     tab+off  playable")
-    log(_row("test @ fixed", test[FIXED]))
-    log(_row("test @ argmax", test[ARGMAX]))
+    log(pooled_f1_row("test @ fixed", test[FIXED]))
+    log(pooled_f1_row("test @ argmax", test[ARGMAX]))
     log(f"test @ fixed, mean over clips: note F1 {test[FIXED]['note_onset']['mean_f1']:.3f}, "
         f"tab F1 {test[FIXED]['tab_onset']['mean_f1']:.3f}")
     log(f"saved {run_dir / 'eval.json'} and test_notes.npz")

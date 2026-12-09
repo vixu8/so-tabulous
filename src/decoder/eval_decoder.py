@@ -42,7 +42,6 @@ from collections import Counter, defaultdict
 from contextlib import nullcontext
 from pathlib import Path
 
-import h5py
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
@@ -51,6 +50,7 @@ HERE = Path(__file__).resolve().parent
 for _sub in (HERE, HERE.parent / "data", HERE.parent / "kong_wrapper", HERE.parent / "metrics"):
     if str(_sub) not in sys.path:
         sys.path.insert(0, str(_sub))
+from eval_common import reference_notes  # noqa: E402
 from loader import TabDataset, collate, load_manifest, load_split, notes_to_tab_grid  # noqa: E402
 from lora import TunableKongEncoder, load_lora_state_dict  # noqa: E402
 from tab_decoder import KongTabDecoder  # noqa: E402
@@ -77,16 +77,6 @@ def autocast(device, amp):
     if amp and device.type == "cuda":
         return torch.autocast("cuda", dtype=torch.bfloat16)
     return nullcontext()
-
-
-def reference_notes(root, rows):
-    """{track_id: tab_notes} from the clips' HDF5 files. Same as eval_head_a; keep in sync."""
-    refs = {}
-    for track_id, rel in zip(rows.track_id, rows.hdf5_path):
-        # tolerate "\" in a manifest built on Windows (literal char on Linux)
-        with h5py.File(Path(root) / str(rel).replace("\\", "/"), "r") as hf:
-            refs[track_id] = hf["tab_notes"][:]
-    return refs
 
 
 def load_model(final_path, device, checkpoint=None, kong_repo=None):

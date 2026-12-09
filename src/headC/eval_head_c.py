@@ -30,13 +30,11 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import multiprocessing as mp
 import os
 import sys
 import time
 from pathlib import Path
 
-import h5py
 import numpy as np
 import torch
 
@@ -44,12 +42,12 @@ HERE = Path(__file__).resolve().parent
 for _sub in (HERE, HERE.parent / "data", HERE.parent / "metrics"):
     if str(_sub) not in sys.path:
         sys.path.insert(0, str(_sub))
+from eval_common import make_pool, pooled_f1_row, reference_notes, stitch_windows  # noqa: E402
 from head_c import HeadC, as_piano, assign_strings  # noqa: E402
 from loader import load_split  # noqa: E402
 from tab_metrics import aggregate, note_metrics, playability  # noqa: E402
 
 FRAMES_PER_SECOND = 100
-FRAMES_PER_WINDOW = 1000            # frame 1000 of a window = frame 0 of the next
 GUITAR_PITCHES = slice(19, 63)      # Kong indices of MIDI 40..83
 GUITAR_INDEX_OFFSET = 19            # sliced index i is Kong index i + 19
 KONG_DEFAULTS = {"onset": 0.3, "offset": 0.3, "frame": 0.1}   # pytorch/inference.py
@@ -92,14 +90,6 @@ def _kong_utilities(repo_path=DEFAULT_KONG_REPO):
 
 
 # ----- clip inputs -----
-
-def stitch_windows(x, n_valid):
-    """(W, T, ...) non-overlapping windows -> one clip (1000 * (W - 1) + n_valid[-1], ...)."""
-    x = np.asarray(x) if not torch.is_tensor(x) else x
-    parts = [x[i, :FRAMES_PER_WINDOW] for i in range(len(x) - 1)]
-    parts.append(x[-1, :int(n_valid[-1])])
-    return torch.cat(parts) if torch.is_tensor(x) else np.concatenate(parts)
-
 
 @torch.no_grad()
 def clip_inputs(cache_dir, track_id, head):
@@ -166,20 +156,6 @@ def _score_clip(task):
     return track_id, results
 
 
-def reference_notes(root, rows):
-    """{track_id: tab_notes} from the clips' HDF5 files."""
-    refs = {}
-    for track_id, rel in zip(rows.track_id, rows.hdf5_path):
-        with h5py.File(Path(root) / rel, "r") as hf:
-            refs[track_id] = hf["tab_notes"][:]
-    return refs
-
-
-def make_pool(workers):
-    """A spawn pool for score_clips (None for workers <= 1). Reuse it across calls."""
-    return mp.get_context("spawn").Pool(workers) if workers > 1 else None
-
-
 def score_clips(clips, refs, onset_ts, frame_ts, kong_repo=DEFAULT_KONG_REPO, pool=None,
                 log=print):
     """Score whole clips for every threshold pair.
@@ -222,12 +198,6 @@ def pair_key(pair):
     return f"onset={pair[0]},frame={pair[1]}"
 
 
-def _row(name, agg):
-    g = lambda k: agg[k]["pooled"]["f1"]
-    return (f"{name:<28} {g('note_onset'):.3f}   {g('note_offset'):.3f}    {g('tab_onset'):.3f}"
-            f"   {g('tab_offset'):.3f}    {agg['playability']['pooled']['rate']:.3f}")
-
-
 def run(run_dir, kong_repo=DEFAULT_KONG_REPO, workers=None, log=print):
     run_dir = Path(run_dir)
     ckpt = torch.load(run_dir / "final.pt", map_location="cpu", weights_only=False)
@@ -253,7 +223,7 @@ def run(run_dir, kong_repo=DEFAULT_KONG_REPO, workers=None, log=print):
              **{f"{t}__ref": n for t, n in refs.items()})
 
     log("\n" + f"{'pooled F1 / playability':<28} note    note+off  tab     tab+off  playable")
-    log(_row("test @ Kong defaults", test[fixed]))
+    log(pooled_f1_row("test @ Kong defaults", test[fixed]))
     log(f"test, mean over clips: note F1 {test[fixed]['note_onset']['mean_f1']:.3f}, "
         f"tab F1 {test[fixed]['tab_onset']['mean_f1']:.3f}")
     log(f"saved {run_dir / 'eval.json'} and test_notes.npz")

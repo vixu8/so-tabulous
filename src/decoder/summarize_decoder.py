@@ -25,24 +25,11 @@ import json
 import sys
 from pathlib import Path
 
-import numpy as np
-
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 from run_folds import PLAYERS  # noqa: E402
+from summarize_common import NOTE_METRICS, fold_stats  # noqa: E402
 
-# (name, getter on eval.json["test"][<decoding>]); same list as summarize_head_a.py, keep in sync.
-NOTE_METRICS = [
-    ("note_f1", lambda r: r["note_onset"]["pooled"]["f1"]),
-    ("note_f1_offset", lambda r: r["note_offset"]["pooled"]["f1"]),
-    ("tab_f1", lambda r: r["tab_onset"]["pooled"]["f1"]),
-    ("tab_f1_offset", lambda r: r["tab_offset"]["pooled"]["f1"]),
-    ("playability", lambda r: r["playability"]["pooled"]["rate"]),
-    ("note_f1_clip_mean", lambda r: r["note_onset"]["mean_f1"]),
-    ("tab_f1_clip_mean", lambda r: r["tab_onset"]["mean_f1"]),
-    ("note_precision", lambda r: r["note_onset"]["pooled"]["precision"]),
-    ("note_recall", lambda r: r["note_onset"]["pooled"]["recall"]),
-]
 FRAME_METRICS = [
     ("frame_pitch_f1", lambda r: r["frame"]["pitch"]["f1"]),
     ("frame_tab_f1", lambda r: r["frame"]["tab"]["f1"]),
@@ -82,11 +69,7 @@ def summarize(runs, stage="stage1", test_players=None, decoding="greedy", zerosh
                                     + ("the zero-shot run" if zeroshot
                                        else "all folds first (scripts/run_folds.py)"))
         folds[name] = fold_row(run_dir, decoding)
-    keys = list(next(iter(folds.values())))
-    mean = {k: float(np.mean([f[k] for f in folds.values()])) for k in keys}
-    std = {k: (float(np.std([f[k] for f in folds.values()], ddof=1)) if len(folds) > 1 else 0.0)
-           for k in keys}
-    return {"folds": folds, "mean": mean, "std": std}
+    return fold_stats(folds)
 
 
 def main():
