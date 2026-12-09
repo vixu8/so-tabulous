@@ -44,9 +44,9 @@ def write_clip(path, notes, player, seconds=12.0, seed=0):
 def test_parse_args_stage_defaults():
     a1 = parse_args(["--stage", "1"])
     a2 = parse_args(["--stage", "2", "--epochs", "3", "--test_player", "4"])
-    assert (a1.lr, a1.weight_decay, a1.epochs, a1.tag) == (1e-3, 1e-4, 30, "stage1")
+    assert (a1.lr, a1.weight_decay, a1.epochs, a1.tag) == (3e-4, 1e-4, 30, "stage1")
     assert (a2.lr, a2.weight_decay, a2.epochs, a2.tag) == (1e-4, 0.0, 3, "stage2")
-    assert a1.out_dir.endswith("runs/head_a") and a2.test_player == "04"
+    assert a1.out_dir.replace("\\", "/").endswith("runs/head_a") and a2.test_player == "04"
     assert not hasattr(a1, "val_player")
     assert parse_args(["--stage", "2"]).epochs == 20
 

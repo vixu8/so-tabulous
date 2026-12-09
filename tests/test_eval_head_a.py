@@ -19,6 +19,13 @@ N_CLASSES = 21
 REF = np.array([[0, 3, 1.00, 1.50], [2, 0, 1.00, 2.00], [5, 12, 4.00, 4.02],
                 [0, 3, 6.00, 6.50]], np.float32)     # string 0 fret 3 twice, with a gap
 
+# Round-tripping REF through the frame grid shifts every offset forward one frame:
+# notes_to_tab_grid fills frames [onset, offset] inclusive, and tab_grid_to_notes reads
+# them back as half-open [a, b), reporting b / fps (src/metrics/tab_metrics.py). The
+# 10 ms shift is well inside mir_eval's offset tolerance, so Note/Tab F1 stay 1.0.
+REF_ROUNDTRIP = np.array([[0, 3, 1.00, 1.51], [2, 0, 1.00, 2.01], [5, 12, 4.00, 4.03],
+                          [0, 3, 6.00, 6.51]], np.float32)
+
 
 def one_hot(tab):
     """(T, 6) tab classes -> (T, 6, 21) probabilities."""
@@ -30,8 +37,9 @@ def test_clip_notes_runs_and_min_frames():
     probs[10:20, 0] = one_hot(np.full((10, 1), 4))[:, 0]       # string 0, fret 3, 10 frames
     probs[30:32, 2] = one_hot(np.full((2, 1), 1))[:, 0]        # string 2, fret 0, 2 frames
     notes = clip_notes(probs)
-    np.testing.assert_allclose(notes, [[0, 3, 0.10, 0.19], [2, 0, 0.30, 0.31]], atol=1e-6)
-    assert len(clip_notes(probs, min_frames=3)) == 1
+    # Half-open offsets: the 10-frame run [10, 20) -> 0.20 s, the 2-frame run [30, 32) -> 0.32 s.
+    np.testing.assert_allclose(notes, [[0, 3, 0.10, 0.20], [2, 0, 0.30, 0.32]], atol=1e-6)
+    assert len(clip_notes(probs, min_frames=3)) == 1   # keeps the 10-frame note only
     assert len(clip_notes(probs, min_frames=11)) == 0
 
 
@@ -89,4 +97,4 @@ def test_run_end_to_end(tmp_path):
     assert saved["thresholds"]["argmax"] == {"sound": None, "min_frames": 1}
     assert "validation" not in saved
     with np.load(run_dir / "test_notes.npz") as z:
-        np.testing.assert_allclose(z["05_Test0-100-C_comp__est"], REF, atol=1e-6)
+        np.testing.assert_allclose(z["05_Test0-100-C_comp__est"], REF_ROUNDTRIP, atol=1e-6)

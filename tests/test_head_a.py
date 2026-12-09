@@ -32,7 +32,9 @@ def test_head_shape():
 
 def test_pretrained_classifier_transfer_and_roundtrip(tmp_path):
     from head_a import load_tabcnn_head
-    classifier = nn.Sequential(nn.Linear(5952, 128), nn.ReLU(),
+    # TabCNNHead.dense uses LeakyReLU(0.1), not ReLU, so the reference classifier must
+    # match for the forward round-trip assertion below to hold.
+    classifier = nn.Sequential(nn.Linear(5952, 128), nn.LeakyReLU(negative_slope=0.1),
                                nn.Dropout(0.5), nn.Linear(128, 126))
     path = tmp_path / "weights.pt"
     torch.save({f"classifier.{k}": v for k, v in classifier.state_dict().items()}, path)
@@ -47,7 +49,7 @@ def test_pretrained_classifier_transfer_and_roundtrip(tmp_path):
     restored.load_state_dict(head.state_dict())
     torch.testing.assert_close(restored(features), expected)
     head(features).sum().backward()
-    assert head.projection.weight.grad is not None
+    assert head.projection[1].weight.grad is not None   # projection = LayerNorm, Linear
     assert head.dense[0].weight.grad is not None
 
 

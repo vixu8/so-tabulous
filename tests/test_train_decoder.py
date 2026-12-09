@@ -65,7 +65,7 @@ def test_parse_args_stage_and_arch_defaults():
     assert (a1.arch, a1.data, a1.batch_size, a1.grad_accum) == ("decoder1", "guitarset", 8, 1)
     assert (a1.d_model, a1.n_layers, a1.n_heads, a1.d_ff, a1.ffn, a1.max_len) == (
         256, 4, 4, 1024, "gelu", 1280)
-    assert a1.out_dir.endswith("runs/decoder1") and a2.test_player == "04"
+    assert a1.out_dir.replace("\\", "/").endswith("runs/decoder1") and a2.test_player == "04"
     assert parse_args(["--stage", "2"]).epochs == 25
     assert not hasattr(a1, "val_player")
     assert (a1.decoding, a1.beam_size, a1.length_penalty, a1.max_chord_span) == (
@@ -74,7 +74,8 @@ def test_parse_args_stage_and_arch_defaults():
     d2 = parse_args(["--arch", "decoder2", "--stage", "1"])
     assert (d2.n_layers, d2.n_heads, d2.d_model, d2.d_ff, d2.ffn) == (6, 8, 256, 1024, "geglu")
     assert (d2.data, d2.batch_size, d2.grad_accum) == ("synthtab", 4, 4)
-    assert d2.out_dir.endswith("runs/decoder2") and d2.train_root.endswith("features/synthtab")
+    assert (d2.out_dir.replace("\\", "/").endswith("runs/decoder2")
+            and d2.train_root.replace("\\", "/").endswith("features/synthtab"))
     over = parse_args(["--arch", "decoder2", "--stage", "1", "--n_layers", "2",
                        "--grad_accum", "2", "--data", "guitarset", "--max_chord_span", "5"])
     assert (over.n_layers, over.n_heads, over.grad_accum, over.data, over.max_chord_span) == (
@@ -83,7 +84,7 @@ def test_parse_args_stage_and_arch_defaults():
     # Random Kong (pretraining ablation): one stage, 75 epochs at 3e-4, own run folder.
     r = parse_args(["--kong_init", "random", "--stage", "1"])
     assert (r.lr, r.epochs, r.tag, r.arch, r.data) == (3e-4, 75, "scratch", "decoder1", "guitarset")
-    assert r.out_dir.endswith("runs/decoder1_randkong")
+    assert r.out_dir.replace("\\", "/").endswith("runs/decoder1_randkong")
     r2 = parse_args(["--kong_init", "random", "--stage", "1", "--epochs", "3", "--lr", "1e-3"])
     assert (r2.epochs, r2.lr) == (3, 1e-3)
     with pytest.raises(ValueError, match="one stage"):

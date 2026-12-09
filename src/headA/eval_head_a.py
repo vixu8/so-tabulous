@@ -72,7 +72,10 @@ def clip_notes(probs, sound=None, min_frames=1):
     """(T, 6, 21) class probabilities -> (N, 4) tab_notes rows (times from the clip start)."""
     grid = predict_tab_grid(torch.as_tensor(np.asarray(probs, dtype=np.float32)), sound).numpy()
     notes = tab_grid_to_notes(grid)
-    n_frames = np.rint((notes[:, 3] - notes[:, 2]) * FRAMES_PER_SECOND) + 1
+    # tab_grid_to_notes offsets are half-open, so (offset - onset) * fps is already the
+    # frame count. (An earlier inclusive-offset convention needed a + 1 here; with the
+    # current half-open notes that overcounted the length by one frame.)
+    n_frames = np.rint((notes[:, 3] - notes[:, 2]) * FRAMES_PER_SECOND)
     return notes[n_frames >= min_frames]
 
 
