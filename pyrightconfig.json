@@ -1,0 +1,16 @@
+{
+  "//": "The repo uses flat sys.path imports: each src subpackage is its own import root, so modules import `constants`, `loader`, `tokenizer`, ... by bare name. Declaring those roots here lets Pylance/pyright resolve them without per-file sys.path hacks. Mirror any new src/ subdir here and in .env.",
+  "//typeCheckingMode": "off keeps import resolution (so bare imports resolve and real missing-import errors still show) while disabling type-check diagnostics -- otherwise adding this file silently turns on Pylance type checking and floods torch code with false positives like 'Tensor is not callable'.",
+  "typeCheckingMode": "off",
+  "extraPaths": [
+    "src",
+    "src/data",
+    "src/decoder",
+    "src/diffusion",
+    "src/headA",
+    "src/headC",
+    "src/kong_wrapper",
+    "src/metrics",
+    "src/tabcnn"
+  ]
+}

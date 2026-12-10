@@ -1,0 +1,10 @@
+{
+  // Put the repo's flat-import roots on PYTHONPATH for every VS Code integrated
+  // terminal, so `python src/.../foo.py` typed in the terminal resolves bare
+  // imports (constants, loader, tokenizer, ...). ${workspaceFolder} is expanded by
+  // VS Code and is absolute, so it works regardless of the terminal's cwd.
+  // (Pylance uses pyrightconfig.json; Run/Debug uses .env. Keep all three in sync.)
+  "terminal.integrated.env.windows": {
+    "PYTHONPATH": "${workspaceFolder}\\src;${workspaceFolder}\\src\\data;${workspaceFolder}\\src\\decoder;${workspaceFolder}\\src\\diffusion;${workspaceFolder}\\src\\headA;${workspaceFolder}\\src\\headC;${workspaceFolder}\\src\\kong_wrapper;${workspaceFolder}\\src\\metrics;${workspaceFolder}\\src\\tabcnn;${env:PYTHONPATH}"
+  }
+}
